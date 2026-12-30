@@ -3,3 +3,6 @@ google-auth-httplib2
 google-auth-oauthlib
 langchain_google_community
 ezgmail
+pydantic
+langgraph
+langchain
