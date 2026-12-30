@@ -65,16 +65,28 @@ class State(TypedDict):
 
 # functions (nodes)
 
-def initialize():
+def init():
     load_dotenv()
     OPENAI_KEY = os.getenv("OPENAI_API_KEY")
     model = ChatOpenAI(model="gpt-6-luna", temperature = 0, api_key=OPENAI_KEY)
     return model
 
+def get_student_emails(state:State):
+    eg.init(credentialsFile="json_files/school_credentials.json", tokenFile="json_files/school_token.json")
+    results = []
+    email_threads = eg.search('after:1d')
+    for i in email_threads:
+        results.append((eg.summary(i).split(' -'), i.text))
+    return {'raw_school_emails':results}
 
-def get_student_emails(state:dict):
-    eg.init(credentialsFile="json_files/school_credentials.json", tokenFile="json_files/school_token_file.json")
+def get_personal_emails(state:State):
+    eg.init(credentialsFile="json_files/personal_credentials.json", tokenFile="json_files/personal_token.json.json")
     results = []
     email_threads = eg.search('after:1d')
     for i in email_threads:
         results.append((i.senders, i.text))
+    return {'raw_personal_emails': results}
+
+def classify_student_emails(state:State):
+    student_emails = state['raw_school_emails'] # should be a list in the format [(sender, text)]
+
