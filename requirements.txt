@@ -5,4 +5,5 @@ langchain_google_community
 ezgmail
 pydantic
 langgraph
-langchain
+dotenv
+langchain-openai
