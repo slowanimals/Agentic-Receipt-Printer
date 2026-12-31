@@ -8,6 +8,8 @@ from dotenv import load_dotenv
 import os 
 from pathlib import Path
 import json
+import subprocess as sp
+from datetime import datetime as dt
 
 # schemas
 class SchoolEmail(BaseModel):
@@ -96,8 +98,7 @@ class State(TypedDict):
     
 
 
-# functions (nodes)
-
+# langgraph functions
 def init():
     load_dotenv()
     OPENAI_KEY = os.getenv("OPENAI_API_KEY")
@@ -194,6 +195,50 @@ graph_builder.add_edge("classify_personal_emails", "dump_json")
 graph_builder.add_edge("dump_json", END)
 
 graph = graph_builder.compile()
-result = graph.invoke({})
+# result = graph.invoke({})
 
 print('success')
+
+
+# print
+
+# returns a list of dicts that have the minimum request priority
+def get_email_tasks(json_path, min_priority):
+    with open(json_path, 'r') as f:
+        data = json.load(f)
+    filtered_emails = []
+    for i in data['emails']:
+        if i['priority'] >= min_priority:
+            filtered_emails.append(i)
+    res = ""
+    for i in filtered_emails:
+        res += f'- {i['summary']}\n'
+    return res
+
+# wrote this just to format dates as day/mo/year. 
+def current_date() -> str:
+    today = str(dt.now().date()).split('-')
+    today.reverse()
+    temp = today[0]
+    today[0] = today[1]
+    today[1] = temp
+    return '/'.join(today)
+
+def print_receipt():
+    # printing emails
+    today = current_date()
+    student_email_tasks = get_email_tasks('results/student_results.json', 3)
+    personal_email_tasks = get_email_tasks('results/personal_results.json', 3)
+
+    output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
+            ========================
+            From your UCSC email:
+            {student_email_tasks}
+            From your personal email:
+            {personal_email_tasks}
+            Have a great day!"""
+    sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
+
+if __name__ == '__main__':
+    # graph.invoke({})
+    print_receipt()
