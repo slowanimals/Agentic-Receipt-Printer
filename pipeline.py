@@ -20,24 +20,29 @@ class SchoolEmail(BaseModel):
     priority: int = Field(ge=0, le=3,
                              description= 
                             '''
-                             The priority level of the email given, provided its contents. 
-                             An email with a priority of 3 is one that contains or implies a time limit to perform an action, or 
-                             is directly from a real human (implied in its phrasing and sender), or one concerning steps related to a job offer,
-                             such as scheduling an interview or performing an assessment etc., or one concerning an assignment/deadline for a class,
-                             or one concerning my job as a group tutor.
+                             An email with a priority of 3 is one that contains or implies a time limit to perform an action,
+                             is directly from a real human (implied in its phrasing and sender), concerning steps related to a job offer,
+                             such as scheduling an interview or performing an assessment etc., concerning an assignment/deadline for a class,
+                            concerning my job as a group tutor, or concerns the Newman Club. 
+                             
                              An email with a priority of 2 is one that is likely an automated, but important message. This could be a notification
                              about an event that is happening, a calendar invite, an update on a job application that is a rejection, a reminder
-                             to fill out a survey for the Tech4Good lab, or anything is worth looking at, but not urgent.
+                             to fill out a survey for the Tech4Good lab, a summary from ed discussion/piazza/canvas, an event at UCSC
+                             a comment on google docs/slides/sheets, or anything that is worth looking at, but not urgent.
+                             
                              An email with a priority of 1 is one that is likely an automated message that contains information concerning ucsc,
-                             or an alert from handshake, or an alert about a payment.
-                             An email with a priority of 0 is likely spam, an ad, a recurring message, an unimportant message, or a login code, 
+                             or an alert from handshake, or an alert about a payment, or a confirmation for filling out a survey.
+                             
+                             An email with a priority of 0 is likely spam, an ad, a recurring message, something from talent aquisition,
+                             an unimportant message, or a login code, 
                              or a verification email.
                             ''')
     reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
     summary: str = Field(description=
                          '''
                          Create a 1 sentence summary of the contents in this email. 
-                         If the content can be translated into a task to perform, phrase the summary as a task.
+                         If the content can be translated into a task to perform, phrase the summary as a task. Make sure to mention
+                         the organization concerning this summary, if possible.
                          ''')
 
 class PersonalEmail(BaseModel):
@@ -49,23 +54,28 @@ class PersonalEmail(BaseModel):
     priority: int = Field(ge=0, le=3,
                              description= 
                             '''
-                             The priority level of the email given, provided its contents. 
-                             An email with a priority of 3 is one that contains or implies a time limit to perform an action, or 
-                             is directly from a real human (implied in its phrasing and sender), or one concerning steps related to a job offer,
-                             such as scheduling an interview or performing an assessment etc.
+                             An email with a priority of 3 is one that contains or implies a time limit to perform an action, 
+                             is directly from a real human (implied in its phrasing and sender), one concerning steps related to a job offer,
+                             such as scheduling an interview or performing an assessment etc, or a message concerning the Newman Club or the Tech4Good lab.
+                             
                              An email with a priority of 2 is one that is likely an automated, but important message. This could be a notification
                              about an event that is happening, a calendar invite, an update on a job application that is a rejection, or an
-                             invite to join a repo in github.
-                             An email with a priority of 1 is one that is likely an automated message that contains information concerning ucsc,
-                             or an alert from handshake, or an alert about a payment/receipt.
+                             invite to join a repo in github, or a comment on a google doc/sheet/slide, or information concerning ucsc. 
+                             Essentially, a message that is important to look at, but not urgent.
+                             
+                             An email with a priority of 1 is one that is likely an automated message, an alert/confirmation about a payment/receipt, 
+                             a warning about github, or a confirmation for filling out a survey. Essentially, a low priority message that still
+                             may be worth looking at.
+                             
                              An email with a priority of 0 is likely spam, an ad, a recurring message, an unimportant message, a login code, 
-                             or a verification email, an automated thank you message, or a warning from github.
+                             or a verification email, an automated message. Essentially, a message that is useless.
                             ''')
     reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
     summary: str = Field(description=
                          '''
                          Create a 1 sentence summary of the contents in this email. 
                          If the content can be translated into a task to perform, phrase the summary as a task.
+                         Make sure to mention the organization concerning this summary, if possible.
                          ''')
 
 
@@ -102,7 +112,7 @@ model = init()
 def get_student_emails(state:State):
     eg.init(credentialsFile="json_files/school_credentials.json", tokenFile="json_files/school_token.json")
     results = []
-    email_threads = eg.search('after:1d')
+    email_threads = eg.search('newer_than:1d')
     for i in email_threads:
         recent_sender = (i.senders()[-1]).split(' <')[0] # get the most recent sender
         results.append(f'SENDER: {recent_sender} \n TEXT: {i.text}')
@@ -114,7 +124,7 @@ def get_student_emails(state:State):
 def get_personal_emails(state:State):
     eg.init(credentialsFile="json_files/personal_credentials.json", tokenFile="json_files/personal_token.json")
     results = []
-    email_threads = eg.search('after:1d')
+    email_threads = eg.search('newer_than:1d')
     for i in email_threads:
         recent_sender = (i.senders()[-1]).split(' <')[0] # get the most recent sender
         results.append(f'SENDER: {recent_sender} \n TEXT: {i.text}')
@@ -140,7 +150,7 @@ def classify_student_emails(state:State, llm_model=model):
     return {'school_emails':result}
 
 def classify_personal_emails(state:State, llm_model=model):
-    emails = state.get('raw_school_emails') # should be a list in the format [(sender, text)]
+    emails = state.get('raw_personal_emails') # should be a list in the format [(sender, text)]
     llm = llm_model.with_structured_output(PersonalEmails)
     result = llm.invoke([
         {
@@ -189,10 +199,3 @@ graph = graph_builder.compile()
 result = graph.invoke({})
 
 print('success')
-
-
-
-
-
-
-
