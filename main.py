@@ -1,4 +1,4 @@
-import langgraph
+from langgraph.graph import StateGraph, START, END
 from langchain_openai import ChatOpenAI
 from langchain.chat_models import init_chat_model
 import ezgmail as eg
@@ -7,10 +7,17 @@ from pydantic import BaseModel, Field
 from typing import Optional, TypedDict
 from dotenv import load_dotenv
 import os 
+from langchain_core.tools import tool
+from pathlib import Path
 
 # schemas
 class SchoolEmail(BaseModel):
-    priority: int = Field(gt=0, le=3,
+    """
+    Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
+    recent email within the thread.
+    """
+    sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
+    priority: int = Field(ge=0, le=3,
                              description= 
                             '''
                              The priority level of the email given, provided its contents. 
@@ -32,9 +39,14 @@ class SchoolEmail(BaseModel):
                          Create a 1 sentence summary of the contents in this email. 
                          If the content can be translated into a task to perform, phrase the summary as a task.
                          ''')
-    
+
 class PersonalEmail(BaseModel):
-    priority: int = Field(gt=0, le=3,
+    """
+    Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
+    recent email within the thread.
+    """
+    sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
+    priority: int = Field(ge=0, le=3,
                              description= 
                             '''
                              The priority level of the email given, provided its contents. 
@@ -56,11 +68,23 @@ class PersonalEmail(BaseModel):
                          If the content can be translated into a task to perform, phrase the summary as a task.
                          ''')
 
+
+class SchoolEmails(BaseModel):
+    """A list of classified emails on my school account"""
+    emails: list[SchoolEmail] = Field(...)
+
+class PersonalEmails(BaseModel):
+    """A list of classified emails on my personal account"""
+    emails: list[PersonalEmail] = Field(...)
+
+
+
 class State(TypedDict):
-    raw_school_emails: list
-    raw_personal_emails: list
-    school_emails: SchoolEmail = Field(...)
-    personal_emails: PersonalEmail = Field(...)
+    raw_school_emails: list | None
+    raw_personal_emails: list | None
+    school_emails: SchoolEmails | None
+    personal_emails: PersonalEmails | None
+    
 
 
 # functions (nodes)
@@ -68,25 +92,107 @@ class State(TypedDict):
 def init():
     load_dotenv()
     OPENAI_KEY = os.getenv("OPENAI_API_KEY")
-    model = ChatOpenAI(model="gpt-6-luna", temperature = 0, api_key=OPENAI_KEY)
+    model = ChatOpenAI(model="gpt-6-luna", api_key=OPENAI_KEY)
+    
+    print('initialized model')
     return model
+
+model = init()
 
 def get_student_emails(state:State):
     eg.init(credentialsFile="json_files/school_credentials.json", tokenFile="json_files/school_token.json")
     results = []
     email_threads = eg.search('after:1d')
     for i in email_threads:
-        results.append((eg.summary(i).split(' -'), i.text))
+        recent_sender = (i.senders()[-1]).split(' <')[0] # get the most recent sender
+        results.append(f'SENDER: {recent_sender} \n TEXT: {i.text}')
+    # print(results)
+
+    print(f'retrieved {len(results)} student emails')
     return {'raw_school_emails':results}
 
 def get_personal_emails(state:State):
-    eg.init(credentialsFile="json_files/personal_credentials.json", tokenFile="json_files/personal_token.json.json")
+    eg.init(credentialsFile="json_files/personal_credentials.json", tokenFile="json_files/personal_token.json")
     results = []
     email_threads = eg.search('after:1d')
     for i in email_threads:
-        results.append((i.senders, i.text))
+        recent_sender = (i.senders()[-1]).split(' <')[0] # get the most recent sender
+        results.append(f'SENDER: {recent_sender} \n TEXT: {i.text}')
+    # print(results)
+    
+    print(f'retrieved {len(results)} personal emails')
     return {'raw_personal_emails': results}
 
-def classify_student_emails(state:State):
-    student_emails = state['raw_school_emails'] # should be a list in the format [(sender, text)]
+def classify_student_emails(state:State, llm_model=model):
+    emails = state.get('raw_school_emails') # should be a list in the format [(sender, text)]
+    llm = llm_model.with_structured_output(SchoolEmails)
+    result = llm.invoke([
+            {
+                'role': 'system',
+                'content': f"""
+                    Classify these emails according to the given schema.
+                    EMAILS: {emails}
+                    """
+            }
+        ])
+    
+    print('classified student emails')
+    return {'school_emails':result}
+
+def classify_personal_emails(state:State, llm_model=model):
+    emails = state.get('raw_school_emails') # should be a list in the format [(sender, text)]
+    llm = llm_model.with_structured_output(PersonalEmails)
+    result = llm.invoke([
+        {
+            'role': 'system',
+            'content': f"""
+                Classify these emails according to the given schema.
+                EMAILS: {emails}
+                """
+        }
+    ])
+
+    print('classified personal emails')
+    return {'personal_emails':result}
+
+def dump_json(state:State):
+
+    state['personal_emails'].model_dump_json()
+    ROOT = Path(__file__).resolve().parent
+    folder = (f'{ROOT}/results')
+    os.makedirs(folder, exist_ok=True)
+    with open(f'{folder}/student_results.json', "w") as f:
+        f.write(state["school_emails"].model_dump_json(indent=4))
+        print('wrote school emails to file')
+    with open(f'{folder}/personal_results.json', "w") as f:
+        f.write(state["personal_emails"].model_dump_json(indent=4))
+    print('wrote personal emails to file')
+    print('complete')
+
+    
+    
+graph_builder = StateGraph(State)
+graph_builder.add_node("get_student_emails", get_student_emails)
+graph_builder.add_node("get_personal_emails", get_personal_emails)
+graph_builder.add_node("classify_student_emails", classify_student_emails)
+graph_builder.add_node("classify_personal_emails", classify_personal_emails)
+graph_builder.add_node('dump_json', dump_json)
+
+graph_builder.add_edge(START, "get_student_emails")
+graph_builder.add_edge("get_student_emails", "get_personal_emails")
+graph_builder.add_edge("get_personal_emails", "classify_student_emails")
+graph_builder.add_edge("classify_student_emails", "classify_personal_emails")
+graph_builder.add_edge("classify_personal_emails", "dump_json")
+graph_builder.add_edge("dump_json", END)
+
+graph = graph_builder.compile()
+result = graph.invoke({})
+
+print('success')
+
+
+
+
+
+
 
