@@ -1,0 +1,3 @@
+[submodule "MXW01_Thermal-Printer-Tool"]
+	path = MXW01_Thermal-Printer-Tool
+	url = https://github.com/PinThePenguinOne/MXW01_Thermal-Printer-Tool.git

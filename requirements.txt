@@ -7,3 +7,6 @@ pydantic
 langgraph
 dotenv
 langchain-openai
+bleak
+flask
+pillow

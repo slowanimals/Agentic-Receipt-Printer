@@ -2,13 +2,12 @@ from langgraph.graph import StateGraph, START, END
 from langchain_openai import ChatOpenAI
 from langchain.chat_models import init_chat_model
 import ezgmail as eg
-import json
 from pydantic import BaseModel, Field
 from typing import Optional, TypedDict
 from dotenv import load_dotenv
 import os 
-from langchain_core.tools import tool
 from pathlib import Path
+import json
 
 # schemas
 class SchoolEmail(BaseModel):
@@ -173,11 +172,10 @@ def dump_json(state:State):
     os.makedirs(folder, exist_ok=True)
     with open(f'{folder}/student_results.json', "w") as f:
         f.write(state["school_emails"].model_dump_json(indent=4))
-        print('wrote school emails to file')
+        print('wrote school email results to file')
     with open(f'{folder}/personal_results.json', "w") as f:
         f.write(state["personal_emails"].model_dump_json(indent=4))
-    print('wrote personal emails to file')
-    print('complete')
+    print('wrote personal email results to file')
 
     
     
