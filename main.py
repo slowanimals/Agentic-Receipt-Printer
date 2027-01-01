@@ -9,13 +9,15 @@ import os
 from pathlib import Path
 import json
 import subprocess as sp
-from datetime import datetime as dt
+from datetime import datetime, timedelta
+from gcsa.google_calendar import GoogleCalendar
 
 # schemas
 class SchoolEmail(BaseModel):
     """
     Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
-    recent email within the thread.
+    recent email within the thread. An email from a real person should always be of the highest priority, and if it can't be turned
+    into a task just make the task to respond to that person.
     """
     sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
     priority: int = Field(ge=0, le=3,
@@ -41,7 +43,7 @@ class SchoolEmail(BaseModel):
     reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
     summary: str = Field(description=
                          '''
-                         Create a 1 sentence summary of the contents in this email. 
+                         Create a short, 1 sentence summary of the contents in this email, that doesn't exceed 12 words. 
                          If the content can be translated into a task to perform, phrase the summary as a task. Make sure to mention
                          the organization concerning this summary, if possible.
                          ''')
@@ -49,7 +51,8 @@ class SchoolEmail(BaseModel):
 class PersonalEmail(BaseModel):
     """
     Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
-    recent email within the thread.
+    recent email within the thread. An email from a real person should always be of the highest priority, and if it can't be turned
+    into a task just make the task to respond to that person.
     """
     sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
     priority: int = Field(ge=0, le=3,
@@ -74,7 +77,7 @@ class PersonalEmail(BaseModel):
     reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
     summary: str = Field(description=
                          '''
-                         Create a 1 sentence summary of the contents in this email. 
+                         Create a short, 1 sentence summary of the contents in this email, that doesn't exceed 12 words. 
                          If the content can be translated into a task to perform, phrase the summary as a task.
                          Make sure to mention the organization concerning this summary, if possible.
                          ''')
@@ -200,6 +203,24 @@ graph = graph_builder.compile()
 print('success')
 
 
+# get calendar
+def scan_calendar(credentials_path, token_path) -> str:
+    calendar = GoogleCalendar(credentials_path = credentials_path, token_path = token_path)
+    events = calendar.get_events(time_min = datetime.now().date(), time_max= (datetime.now().date() + timedelta(days=1)))
+    # print(list(events))
+    event_strs = []
+    format = '%I:%M%p'
+
+    for i in events:
+        # print(i)
+        start = datetime.strftime(i.start, format=format)
+        end = datetime.strftime(i.end, format=format) # not using to save horizontal space
+        event_name = i.summary
+        event_strs.append(f'{start} {event_name}')
+    
+    return '\n'.join(event_strs)
+
+
 # print
 
 # returns a list of dicts that have the minimum request priority
@@ -212,12 +233,12 @@ def get_email_tasks(json_path, min_priority):
             filtered_emails.append(i)
     res = ""
     for i in filtered_emails:
-        res += f'- {i['summary']}\n'
+        res += f'▪ {i['summary']}\n'
     return res
 
 # wrote this just to format dates as day/mo/year. 
 def current_date() -> str:
-    today = str(dt.now().date()).split('-')
+    today = str(datetime.now().date()).split('-')
     today.reverse()
     temp = today[0]
     today[0] = today[1]
@@ -226,19 +247,50 @@ def current_date() -> str:
 
 def print_receipt():
     # printing emails
-    today = current_date()
+    format = '%m/%d/%Y'
+    today = datetime.today().date().strftime(format=format)
     student_email_tasks = get_email_tasks('results/student_results.json', 3)
     personal_email_tasks = get_email_tasks('results/personal_results.json', 3)
+    calendar = scan_calendar(credentials_path = 'json_files/personal_credentials.json', token_path='json_files/personal_calendar_token.pickle')
 
-    output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
-            ========================
-            From your UCSC email:
-            {student_email_tasks}
-            From your personal email:
-            {personal_email_tasks}
-            Have a great day!"""
+    if personal_email_tasks == '':
+        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
+                        ========================
+                        From your UCSC email:
+                        {student_email_tasks}
+                        Today's schedule:
+                        {calendar}\n
+                        Have a great day!"""
+    elif student_email_tasks == '':
+        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
+                        ========================
+                        From your personal email:
+                        {personal_email_tasks}
+                        Today's schedule:
+                        {calendar}\n
+                        Have a great day!"""
+    elif calendar == '':
+        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
+                        ========================
+                        From your UCSC email:
+                        {student_email_tasks}
+                        From your personal email:
+                        {personal_email_tasks}\n
+                        Have a great day!"""
+    else:
+        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
+                ========================
+                From your UCSC email:
+                {student_email_tasks}
+                From your personal email:
+                {personal_email_tasks}
+                Today's schedule:
+                {calendar}\n
+                Have a great day!"""
+    print(output)
     sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
 
 if __name__ == '__main__':
     # graph.invoke({})
     print_receipt()
+    # scan_calendar(credentials_path = 'json_files/personal_credentials.json', token_path='json_files/personal_calendar_token.pickle')

@@ -13,3 +13,4 @@ pillow
 Pillow>=10.0.0
 bleak>=0.20.0
 matplotlib>=3.5.0
+gcsa
