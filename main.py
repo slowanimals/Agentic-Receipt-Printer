@@ -14,13 +14,13 @@ from gcsa.google_calendar import GoogleCalendar
 from langchain.mcp import MCPAdapter
 from langchain.agents import create_agent
 import asyncio
+from functools import partial
 
 # schemas
 class Email(BaseModel):
     """
     Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
-    recent email within the thread. An email from a real person should always be of the highest priority, and if it can't be turned
-    into a task just make the task to respond to that person.
+    recent email within the thread.
     """
     sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
     priority: int = Field(ge=0, le=3,
@@ -36,8 +36,8 @@ class Email(BaseModel):
                              to fill out a survey for the Tech4Good lab, a summary from ed discussion/piazza/canvas, an event at UCSC
                              a comment on google docs/slides/sheets, an invite to join a repo in github, or anything that is worth looking at, but not urgent.
                              
-                             An email with a priority of 1 is one that is likely an automated message that contains information concerning ucsc,
-                             or an alert from handshake, or anan alert/confirmation about a payment/receipt, a warning about github, or a confirmation 
+                             An email with a priority of 1 is one that is likely an automated message that contains information concerning ucsc, something
+                             from the office of the registrar regarding withdrawal info, or a message related to/from handshake, or an alert from Public Affairs, or an alert/confirmation about a payment/receipt, a warning about github, or a confirmation 
                              for filling out a survey. Essentially, a low priority message that still may be worth looking at.
                              
                              An email with a priority of 0 is likely spam, an ad, a recurring message, something from talent aquisition,
@@ -60,11 +60,18 @@ class Emails(BaseModel):
     """A list of classified emails"""
     emails: list[Email] = Field(...)
 
+class Reminders(BaseModel):
+    """A list of incomplete reminders"""
+    reminders: list[str] | None
+
 class State(TypedDict):
     raw_school_emails: list | None
     raw_personal_emails: list | None
     school_emails: Emails | None
     personal_emails: Emails | None
+    school_email_tasks: str | None
+    personal_email_tasks: str | None
+    unfinished_reminders: str | None
     
 
 # langgraph functions
@@ -134,6 +141,19 @@ def classify_personal_emails(state:State, llm_model=model):
     print('classified personal emails')
     return {'personal_emails':result}
 
+# returns a list of dicts that have the minimum request priority
+def get_email_tasks(state:State, min_priority, item, state_return):
+    data = state[item].model_dump()
+    filtered_emails = []
+    for i in data['emails']:
+        if i['priority'] >= min_priority:
+            filtered_emails.append(i)
+    res = ""
+    for i in filtered_emails:
+        res += f'▪ {i['summary']}\n'
+    return {f'{state_return}':res}
+
+
 
 # mcp for reminders
 # make sure to run uvx apple-mcp-reminders
@@ -154,7 +174,7 @@ async def read_create_reminders(state:State):
     tools = await stdio.list_tools()
     # for t in tools:
     #     print(f'{t.name}\n {t.args}\n==========\n')
-    agent = create_agent(model=model, tools=tools)
+    update_agent = create_agent(model=model, tools=tools)
     personal_data = state["personal_emails"].model_dump()['emails'] # should result in a list
     school_data = state['school_emails'].model_dump()['emails']
 
@@ -162,10 +182,10 @@ async def read_create_reminders(state:State):
     filtered_personal_data = [(x['task_name'],x['summary']) for x in personal_data if x['priority'] >= 2]
     filtered_school_data = [(x['task_name'],x['summary']) for x in school_data if x['priority'] >= 2]
 
-    print(filtered_school_data)
-    print(filtered_personal_data)
-    
-    await agent.ainvoke(
+    # print(filtered_school_data)
+    # print(filtered_personal_data)
+
+    await update_agent.ainvoke(
         {
             'messages': [
                 {
@@ -181,7 +201,8 @@ async def read_create_reminders(state:State):
     )
 
     # find tasks in reminders
-    reminders = await agent.ainvoke(
+    read_agent = create_agent(model=model, response_format=Reminders, tools=tools)
+    reminders = await read_agent.ainvoke(
             {
                 'messages': [
                     {
@@ -191,13 +212,13 @@ async def read_create_reminders(state:State):
                         '''
                     }
                 ]
-            }
+            },
         )
-    for i in reminders['messages']:
-        print(f'{i}\n=====\n')
-    
-    return
-
+    reminders_list = reminders['structured_response'].reminders
+    result = ''
+    for i in reminders_list:
+        result += f'☐ {i}\n'
+    return {'unfinished_reminders':result}
 
 
 def dump_json(state:State):
@@ -214,13 +235,96 @@ def dump_json(state:State):
     print('wrote personal email results to file')
 
 
+# print
+
+def print_receipt(state:State):
+    # printing emails
+    date_format = '%m/%d/%Y'
+    time_format = '%I:%M%p'
+    today = datetime.today().date().strftime(format=date_format)
+    curr_time = datetime.today().time().strftime(format=time_format)
+
+    school_email_tasks = state['school_email_tasks']
+    personal_email_tasks = state['personal_email_tasks']
+    calendar = scan_calendar(credentials_path = 'json_files/personal_credentials.json', token_path='json_files/personal_calendar_token.pickle')
+    reminders = state['unfinished_reminders']
+
+    if personal_email_tasks == '':
+        output = f"""
+        {today} - {curr_time}
+        Hi Kaush!\nHere is your rundown for today\n 
+                        ========================
+                        Schedule:
+                        {calendar}\n
+                        Tasks:
+                        {reminders}
+                        From your UCSC email:
+                        {school_email_tasks}\n
+                        Have a great day!"""
+    elif school_email_tasks == '':
+        output = f"""
+        {today} - {curr_time}
+        Hi Kaush!\nHere is your rundown for today\n 
+                        ========================
+                        Schedule:
+                        {calendar}\n
+                        Tasks:
+                        {reminders}
+                        From your personal email:
+                        {personal_email_tasks}\n
+                        Have a great day!"""
+    elif calendar == '':
+        output = f"""
+        {today} - {curr_time}
+        Hi Kaush!\nHere is your rundown for today\n 
+                        ========================
+                        Schedule:
+                        {reminders}\n
+                        From your UCSC email:
+                        {school_email_tasks}
+                        From your personal email:
+                        {personal_email_tasks}\n
+                        Have a great day!"""
+    elif reminders == '':
+        output = f"""
+        {today} - {curr_time}
+        Hi Kaush!\nHere is your rundown for today\n 
+                    ========================
+                    Schedule:
+                    {calendar}\n
+                    From your UCSC email:
+                    {school_email_tasks}
+                    From your personal email:
+                    {personal_email_tasks}\n
+                    Have a great day!"""
+    else:
+        output = f"""
+        {today} - {curr_time}
+        Hi Kaush!\nHere is your rundown for today\n 
+                ========================
+                Schedule:
+                {calendar}\n
+                Tasks:
+                {reminders}
+                From your UCSC email:
+                {school_email_tasks}
+                From your personal email:
+                {personal_email_tasks}\n
+                
+                Have a great day!"""
+    print(output)
+    sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
+
     
 graph_builder = StateGraph(State)
 graph_builder.add_node("get_student_emails", get_student_emails)
 graph_builder.add_node("get_personal_emails", get_personal_emails)
 graph_builder.add_node("classify_student_emails", classify_student_emails)
 graph_builder.add_node("classify_personal_emails", classify_personal_emails)
+graph_builder.add_node("get_school_email_tasks", partial(get_email_tasks, min_priority=3, item='school_emails', state_return='school_email_tasks'))
+graph_builder.add_node("get_personal_email_tasks", partial(get_email_tasks, min_priority=3, item='personal_emails', state_return='personal_email_tasks'))
 graph_builder.add_node("read_create_reminders",read_create_reminders)
+graph_builder.add_node("print_receipt", print_receipt)
 graph_builder.add_node('dump_json', dump_json)
 
 graph_builder.add_edge(START, "get_student_emails")
@@ -228,7 +332,10 @@ graph_builder.add_edge("get_student_emails", "get_personal_emails")
 graph_builder.add_edge("get_personal_emails", "classify_student_emails")
 graph_builder.add_edge("classify_student_emails", "classify_personal_emails")
 graph_builder.add_edge("classify_personal_emails", "read_create_reminders")
-graph_builder.add_edge("read_create_reminders", "dump_json")
+graph_builder.add_edge("read_create_reminders", "get_school_email_tasks")
+graph_builder.add_edge("get_school_email_tasks", "get_personal_email_tasks")
+graph_builder.add_edge("get_personal_email_tasks", "print_receipt")
+graph_builder.add_edge("print_receipt", "dump_json")
 graph_builder.add_edge("dump_json", END)
 graph = graph_builder.compile()
 
@@ -255,72 +362,9 @@ def scan_calendar(credentials_path, token_path) -> str:
     return '\n'.join(event_strs)
 
 
-
-# print
-
-# returns a list of dicts that have the minimum request priority
-def get_email_tasks(json_path, min_priority):
-    with open(json_path, 'r') as f:
-        data = json.load(f)
-    filtered_emails = []
-    for i in data['emails']:
-        if i['priority'] >= min_priority:
-            filtered_emails.append(i)
-    res = ""
-    for i in filtered_emails:
-        res += f'▪ {i['summary']}\n'
-    return res
-
-def print_receipt():
-    # printing emails
-    format = '%m/%d/%Y'
-    today = datetime.today().date().strftime(format=format)
-    student_email_tasks = get_email_tasks('results/student_results.json', 3)
-    personal_email_tasks = get_email_tasks('results/personal_results.json', 3)
-    calendar = scan_calendar(credentials_path = 'json_files/personal_credentials.json', token_path='json_files/personal_calendar_token.pickle')
-
-    if personal_email_tasks == '':
-        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
-                        ========================
-                        From your UCSC email:
-                        {student_email_tasks}
-                        Today's schedule:
-                        {calendar}\n
-                        Have a great day!"""
-    elif student_email_tasks == '':
-        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
-                        ========================
-                        From your personal email:
-                        {personal_email_tasks}
-                        Today's schedule:
-                        {calendar}\n
-                        Have a great day!"""
-    elif calendar == '':
-        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
-                        ========================
-                        From your UCSC email:
-                        {student_email_tasks}
-                        From your personal email:
-                        {personal_email_tasks}\n
-                        Have a great day!"""
-    else:
-        output = f"""Hi Kaush!\nHere is your rundown for {today}\n 
-                ========================
-                From your UCSC email:
-                {student_email_tasks}
-                From your personal email:
-                {personal_email_tasks}
-                Today's schedule:
-                {calendar}\n
-                Have a great day!"""
-    print(output)
-    # sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
-
-
 async def main():
     await graph.ainvoke({})
-    print_receipt()
-    await read_create_reminders()
+    # print_receipt()
 
 if __name__ == '__main__':
     asyncio.run(main())
