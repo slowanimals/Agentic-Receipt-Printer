@@ -259,7 +259,7 @@ def print_receipt(state:State):
                         Tasks:
                         {reminders}
                         From your UCSC email:
-                        {school_email_tasks}\n
+                        {school_email_tasks}
                         Have a great day!"""
     elif school_email_tasks == '':
         output = f"""
@@ -271,7 +271,7 @@ def print_receipt(state:State):
                         Tasks:
                         {reminders}
                         From your personal email:
-                        {personal_email_tasks}\n
+                        {personal_email_tasks}
                         Have a great day!"""
     elif calendar == '':
         output = f"""
@@ -283,7 +283,7 @@ def print_receipt(state:State):
                         From your UCSC email:
                         {school_email_tasks}
                         From your personal email:
-                        {personal_email_tasks}\n
+                        {personal_email_tasks}
                         Have a great day!"""
     elif reminders == '':
         output = f"""
@@ -295,7 +295,7 @@ def print_receipt(state:State):
                     From your UCSC email:
                     {school_email_tasks}
                     From your personal email:
-                    {personal_email_tasks}\n
+                    {personal_email_tasks}
                     Have a great day!"""
     else:
         output = f"""
@@ -338,13 +338,9 @@ graph_builder.add_edge("get_personal_email_tasks", "print_receipt")
 graph_builder.add_edge("print_receipt", "dump_json")
 graph_builder.add_edge("dump_json", END)
 graph = graph_builder.compile()
-
 print('graph compiled')
 
-
-
-
-# get calendar
+# list out calendar events
 def scan_calendar(credentials_path, token_path) -> str:
     calendar = GoogleCalendar(credentials_path = credentials_path, token_path = token_path)
     events = calendar.get_events(time_min = datetime.now().date(), time_max= (datetime.now().date() + timedelta(days=1)))
@@ -361,10 +357,8 @@ def scan_calendar(credentials_path, token_path) -> str:
     
     return '\n'.join(event_strs)
 
-
 async def main():
     await graph.ainvoke({})
-    # print_receipt()
 
 if __name__ == '__main__':
     asyncio.run(main())
