@@ -3,7 +3,7 @@ from langchain_openai import ChatOpenAI
 from langchain.chat_models import init_chat_model
 import ezgmail as eg
 from pydantic import BaseModel, Field
-from typing import Optional, TypedDict
+from typing import TypedDict
 from dotenv import load_dotenv
 import os 
 from pathlib import Path
@@ -11,9 +11,12 @@ import json
 import subprocess as sp
 from datetime import datetime, timedelta
 from gcsa.google_calendar import GoogleCalendar
+from langchain.mcp import MCPAdapter
+from langchain.agents import create_agent
+import asyncio
 
 # schemas
-class SchoolEmail(BaseModel):
+class Email(BaseModel):
     """
     Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
     recent email within the thread. An email from a real person should always be of the highest priority, and if it can't be turned
@@ -31,75 +34,38 @@ class SchoolEmail(BaseModel):
                              An email with a priority of 2 is one that is likely an automated, but important message. This could be a notification
                              about an event that is happening, a calendar invite, an update on a job application that is a rejection, a reminder
                              to fill out a survey for the Tech4Good lab, a summary from ed discussion/piazza/canvas, an event at UCSC
-                             a comment on google docs/slides/sheets, or anything that is worth looking at, but not urgent.
+                             a comment on google docs/slides/sheets, an invite to join a repo in github, or anything that is worth looking at, but not urgent.
                              
                              An email with a priority of 1 is one that is likely an automated message that contains information concerning ucsc,
-                             or an alert from handshake, or an alert about a payment, or a confirmation for filling out a survey.
+                             or an alert from handshake, or anan alert/confirmation about a payment/receipt, a warning about github, or a confirmation 
+                             for filling out a survey. Essentially, a low priority message that still may be worth looking at.
                              
                              An email with a priority of 0 is likely spam, an ad, a recurring message, something from talent aquisition,
-                             an unimportant message, or a login code, 
-                             or a verification email.
+                             an unimportant message, or a login code, or a verification email. A message that is useless and not worth even opening.
                             ''')
     reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
     summary: str = Field(description=
                          '''
-                         Create a short, 1 sentence summary of the contents in this email, that doesn't exceed 12 words. 
+                         Create a short, 1 sentence summary of the contents in this email, that doesn't exceed 8 words. 
                          If the content can be translated into a task to perform, phrase the summary as a task. Make sure to mention
-                         the organization concerning this summary, if possible.
+                         the organization concerning this summary, if possible. 
                          ''')
+    task_name: str = Field(description=
+                        '''
+                        If and only if the contents of the provided email can be turned into a task, create a name for the task
+                            that will be placed in a reminders app. 4 words maximum. Make sure to name the related organization, if possible.
+                        ''')
 
-class PersonalEmail(BaseModel):
-    """
-    Evaluate, then classify the priority of the given raw email text. If the text implies multiple threads, only evaluate the most
-    recent email within the thread. An email from a real person should always be of the highest priority, and if it can't be turned
-    into a task just make the task to respond to that person.
-    """
-    sender: str = Field(description="Name of the sender of the email. Indicated by 'SENDER:...'")
-    priority: int = Field(ge=0, le=3,
-                             description= 
-                            '''
-                             An email with a priority of 3 is one that contains or implies a time limit to perform an action, 
-                             is directly from a real human (implied in its phrasing and sender), one concerning steps related to a job offer,
-                             such as scheduling an interview or performing an assessment etc, or a message concerning the Newman Club or the Tech4Good lab.
-                             
-                             An email with a priority of 2 is one that is likely an automated, but important message. This could be a notification
-                             about an event that is happening, a calendar invite, an update on a job application that is a rejection, or an
-                             invite to join a repo in github, or a comment on a google doc/sheet/slide, or information concerning ucsc. 
-                             Essentially, a message that is important to look at, but not urgent.
-                             
-                             An email with a priority of 1 is one that is likely an automated message, an alert/confirmation about a payment/receipt, 
-                             a warning about github, or a confirmation for filling out a survey. Essentially, a low priority message that still
-                             may be worth looking at.
-                             
-                             An email with a priority of 0 is likely spam, an ad, a recurring message, an unimportant message, a login code, 
-                             or a verification email, an automated message. Essentially, a message that is useless.
-                            ''')
-    reasoning: str = Field(description="Provide 1-2 sentences explaining why you provided the priority that you did to this email.")
-    summary: str = Field(description=
-                         '''
-                         Create a short, 1 sentence summary of the contents in this email, that doesn't exceed 12 words. 
-                         If the content can be translated into a task to perform, phrase the summary as a task.
-                         Make sure to mention the organization concerning this summary, if possible.
-                         ''')
-
-
-class SchoolEmails(BaseModel):
-    """A list of classified emails on my school account"""
-    emails: list[SchoolEmail] = Field(...)
-
-class PersonalEmails(BaseModel):
-    """A list of classified emails on my personal account"""
-    emails: list[PersonalEmail] = Field(...)
-
-
+class Emails(BaseModel):
+    """A list of classified emails"""
+    emails: list[Email] = Field(...)
 
 class State(TypedDict):
     raw_school_emails: list | None
     raw_personal_emails: list | None
-    school_emails: SchoolEmails | None
-    personal_emails: PersonalEmails | None
+    school_emails: Emails | None
+    personal_emails: Emails | None
     
-
 
 # langgraph functions
 def init():
@@ -138,7 +104,7 @@ def get_personal_emails(state:State):
 
 def classify_student_emails(state:State, llm_model=model):
     emails = state.get('raw_school_emails') # should be a list in the format [(sender, text)]
-    llm = llm_model.with_structured_output(SchoolEmails)
+    llm = llm_model.with_structured_output(Emails)
     result = llm.invoke([
             {
                 'role': 'system',
@@ -154,7 +120,7 @@ def classify_student_emails(state:State, llm_model=model):
 
 def classify_personal_emails(state:State, llm_model=model):
     emails = state.get('raw_personal_emails') # should be a list in the format [(sender, text)]
-    llm = llm_model.with_structured_output(PersonalEmails)
+    llm = llm_model.with_structured_output(Emails)
     result = llm.invoke([
         {
             'role': 'system',
@@ -167,6 +133,72 @@ def classify_personal_emails(state:State, llm_model=model):
 
     print('classified personal emails')
     return {'personal_emails':result}
+
+
+# mcp for reminders
+# make sure to run uvx apple-mcp-reminders
+async def read_create_reminders(state:State):
+    stdio = MCPAdapter(
+                        {
+                            "mcpServers": {
+                                "apple-reminders": {
+                                "command": "uvx",
+                                "args": ["apple-mcp-reminders"],
+                                "env" : {
+                                            "APPLE_REMINDERS_MCP_SAFETY_MODE" : "safe_manage"
+                                    },
+                                }
+                            }
+                        }
+                    )
+    tools = await stdio.list_tools()
+    # for t in tools:
+    #     print(f'{t.name}\n {t.args}\n==========\n')
+    agent = create_agent(model=model, tools=tools)
+    personal_data = state["personal_emails"].model_dump()['emails'] # should result in a list
+    school_data = state['school_emails'].model_dump()['emails']
+
+    # read task names and summaries
+    filtered_personal_data = [(x['task_name'],x['summary']) for x in personal_data if x['priority'] >= 2]
+    filtered_school_data = [(x['task_name'],x['summary']) for x in school_data if x['priority'] >= 2]
+
+    print(filtered_school_data)
+    print(filtered_personal_data)
+    
+    await agent.ainvoke(
+        {
+            'messages': [
+                {
+                    'role':'user',
+                    'content': f'''
+                    Given this list of tasks names and summaries from my email, add them to my reminders, with the task name as the title
+                    and the summary as the notes. Keep the priority for all as None.
+                    DATA: {filtered_personal_data + filtered_school_data}
+                    '''
+                }
+            ]
+        }
+    )
+
+    # find tasks in reminders
+    reminders = await agent.ainvoke(
+            {
+                'messages': [
+                    {
+                        'role':'user',
+                        'content': f'''
+                        Return the names of all my incomplete reminders as a list.
+                        '''
+                    }
+                ]
+            }
+        )
+    for i in reminders['messages']:
+        print(f'{i}\n=====\n')
+    
+    return
+
+
 
 def dump_json(state:State):
 
@@ -181,26 +213,28 @@ def dump_json(state:State):
         f.write(state["personal_emails"].model_dump_json(indent=4))
     print('wrote personal email results to file')
 
-    
+
     
 graph_builder = StateGraph(State)
 graph_builder.add_node("get_student_emails", get_student_emails)
 graph_builder.add_node("get_personal_emails", get_personal_emails)
 graph_builder.add_node("classify_student_emails", classify_student_emails)
 graph_builder.add_node("classify_personal_emails", classify_personal_emails)
+graph_builder.add_node("read_create_reminders",read_create_reminders)
 graph_builder.add_node('dump_json', dump_json)
 
 graph_builder.add_edge(START, "get_student_emails")
 graph_builder.add_edge("get_student_emails", "get_personal_emails")
 graph_builder.add_edge("get_personal_emails", "classify_student_emails")
 graph_builder.add_edge("classify_student_emails", "classify_personal_emails")
-graph_builder.add_edge("classify_personal_emails", "dump_json")
+graph_builder.add_edge("classify_personal_emails", "read_create_reminders")
+graph_builder.add_edge("read_create_reminders", "dump_json")
 graph_builder.add_edge("dump_json", END)
-
 graph = graph_builder.compile()
-# result = graph.invoke({})
 
-print('success')
+print('graph compiled')
+
+
 
 
 # get calendar
@@ -221,6 +255,7 @@ def scan_calendar(credentials_path, token_path) -> str:
     return '\n'.join(event_strs)
 
 
+
 # print
 
 # returns a list of dicts that have the minimum request priority
@@ -235,15 +270,6 @@ def get_email_tasks(json_path, min_priority):
     for i in filtered_emails:
         res += f'▪ {i['summary']}\n'
     return res
-
-# wrote this just to format dates as day/mo/year. 
-def current_date() -> str:
-    today = str(datetime.now().date()).split('-')
-    today.reverse()
-    temp = today[0]
-    today[0] = today[1]
-    today[1] = temp
-    return '/'.join(today)
 
 def print_receipt():
     # printing emails
@@ -288,9 +314,13 @@ def print_receipt():
                 {calendar}\n
                 Have a great day!"""
     print(output)
-    sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
+    # sp.run(["python3", "MXW01_Thermal-Printer-Tool/MXW01print.py", "-t", f"{output}", "-n", "Arial", "-z", "25", "-a", "left"])
+
+
+async def main():
+    await graph.ainvoke({})
+    print_receipt()
+    await read_create_reminders()
 
 if __name__ == '__main__':
-    # graph.invoke({})
-    print_receipt()
-    # scan_calendar(credentials_path = 'json_files/personal_credentials.json', token_path='json_files/personal_calendar_token.pickle')
+    asyncio.run(main())

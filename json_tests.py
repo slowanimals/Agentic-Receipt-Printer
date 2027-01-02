@@ -1,12 +1,14 @@
 import json
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta, time
 import gcsa as gc
 from gcsa.google_calendar import GoogleCalendar
 from dotenv import load_dotenv
 import os
 from pathlib import Path
 import regex as re
-
+from gcsa.reminders import EmailReminder, PopupReminder, Reminder
+from gcsa.event import Event
+import EventKit as ek
 
 '''
 with open('results/personal_results.json', 'r') as f:
@@ -107,4 +109,10 @@ def scan_calendar(credentials_path = 'json_files/personal_credentials.json', tok
     
     return '\n'.join(event_strs)
 
-print(scan_calendar())
+# print(scan_calendar())
+
+def create_reminder():
+    init = ek.EKReminder
+
+# print(dir(ek.EKEventStore))
+print(access_events())
